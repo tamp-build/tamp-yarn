@@ -4,7 +4,7 @@ namespace Tamp.Yarn.V4;
 /// Common knobs shared by every <c>yarn</c> verb's settings class:
 /// working directory of the spawned process, additional environment
 /// variables, and the npm auth token (Yarn reads it from
-/// <c>NPM_CONFIG_TOKEN</c> or <c>YARN_NPM_AUTH_TOKEN</c>).
+/// <c>YARN_NPM_AUTH_TOKEN</c>).
 /// </summary>
 /// <remarks>
 /// Auth design choice: Yarn's CLI doesn't take registry tokens as
@@ -22,10 +22,22 @@ public abstract class YarnSettingsBase
     public Dictionary<string, string> EnvironmentVariables { get; } = new();
 
     /// <summary>
-    /// npm-registry auth token. Set as <c>NPM_CONFIG_TOKEN</c> (the
-    /// var the underlying npm-protocol code reads) on the spawned
+    /// npm-registry auth token. Set as <c>YARN_NPM_AUTH_TOKEN</c>, which
+    /// Yarn maps to its <c>npmAuthToken</c> setting, on the spawned
     /// process and registered with the runner's redaction table.
     /// </summary>
+    /// <remarks>
+    /// <para>The variable overrides a top-level <c>npmAuthToken</c> in <c>.yarnrc.yml</c>, but not
+    /// the more specific entries: Yarn uses an <c>npmScopes</c> entry that has credentials, then an
+    /// <c>npmRegistries</c> entry for the registry (even one without credentials), before the
+    /// top-level setting. In such a project, write
+    /// <c>npmAuthToken: "${YARN_NPM_AUTH_TOKEN}"</c> in that entry.</para>
+    /// <para>For packages without a scope, <c>yarn install</c> sends the token only when
+    /// <c>npmAlwaysAuth</c> is true.</para>
+    /// <para>The token is also set as <c>NPM_CONFIG_TOKEN</c>, the only name before 0.2.1. Yarn does
+    /// not read that itself, but a <c>.yarnrc.yml</c> may refer to it, and Yarn refuses to start when
+    /// a variable named there is missing.</para>
+    /// </remarks>
     public Secret? NpmAuthToken { get; set; }
 
     /// <summary>Subclasses build the per-verb argument list. The verb token(s) come first.</summary>
@@ -44,7 +56,12 @@ public abstract class YarnSettingsBase
     internal CommandPlan ToCommandPlan(Tool tool)
     {
         var env = new Dictionary<string, string>(EnvironmentVariables);
-        if (NpmAuthToken is { } t) env["NPM_CONFIG_TOKEN"] = t.Reveal();
+        if (NpmAuthToken is { } t)
+        {
+            env["YARN_NPM_AUTH_TOKEN"] = t.Reveal();
+            // Not read by Yarn; kept for .yarnrc.yml files that refer to ${NPM_CONFIG_TOKEN}.
+            env["NPM_CONFIG_TOKEN"] = t.Reveal();
+        }
 
         return new CommandPlan
         {

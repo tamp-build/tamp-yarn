@@ -70,6 +70,10 @@ public sealed class YarnTests
     {
         var token = new Secret("npm auth", "npm_xxx");
         var plan = Yarn.Install(FakeTool(), s => s.SetNpmAuthToken(token));
+        // Yarn maps YARN_NPM_AUTH_TOKEN to its npmAuthToken setting. NPM_CONFIG_TOKEN stays for
+        // .yarnrc.yml files that refer to it: Yarn stops when a variable named there is missing.
+        Assert.Equal(["NPM_CONFIG_TOKEN", "YARN_NPM_AUTH_TOKEN"], plan.Environment.Keys.Order(StringComparer.Ordinal));
+        Assert.Equal("npm_xxx", plan.Environment["YARN_NPM_AUTH_TOKEN"]);
         Assert.Equal("npm_xxx", plan.Environment["NPM_CONFIG_TOKEN"]);
         Assert.Same(token, Assert.Single(plan.Secrets));
         // Token MUST NOT appear in args — Yarn reads it from env.
@@ -77,11 +81,11 @@ public sealed class YarnTests
     }
 
     [Fact]
-    public void No_NpmAuthToken_Means_Empty_Secrets_And_No_NPM_CONFIG_TOKEN()
+    public void No_NpmAuthToken_Means_Empty_Secrets_And_No_Token_Variables()
     {
         var plan = Yarn.Install(FakeTool());
         Assert.Empty(plan.Secrets);
-        Assert.False(plan.Environment.ContainsKey("NPM_CONFIG_TOKEN"));
+        Assert.Empty(plan.Environment);
     }
 
     // =========================================================

@@ -1,4 +1,7 @@
 using System.IO;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
 using Tamp;
 using Xunit;
 using Xunit.Abstractions;
@@ -75,10 +78,11 @@ public sealed class YarnIntegrationTests : IDisposable
     private CaptureResult Run(CommandPlan plan)
     {
         _output.WriteLine($"$ {plan.Executable} {string.Join(' ', plan.Arguments)}");
+        var clock = System.Diagnostics.Stopwatch.StartNew();
         var result = ProcessRunner.Capture(plan);
         foreach (var line in result.Lines)
             _output.WriteLine($"  [{line.Type}] {line.Text}");
-        _output.WriteLine($"  → exit {result.ExitCode}");
+        _output.WriteLine($"  → exit {result.ExitCode} after {clock.Elapsed}");
         return result;
     }
 
@@ -158,6 +162,63 @@ public sealed class YarnIntegrationTests : IDisposable
         var result = Run(plan);
         Assert.Equal(0, result.ExitCode);
         Assert.Contains(result.StdoutLines, l => l.Contains("node-modules"));
+    }
+
+    [Fact]
+    public void NpmAuthToken_Becomes_Yarns_npmAuthToken_Setting()
+    {
+        var tool = ResolveTool();
+        var token = new Secret("npm auth", "made-up-token");
+        var withToken = Yarn.Install(tool, s => s.SetWorkingDirectory(_workdir.Value).SetNpmAuthToken(token));
+
+        var result = Run(Yarn.Raw(tool, "config", "get", "npmAuthToken", "--no-redacted") with
+        {
+            WorkingDirectory = _workdir.Value,
+            Environment = withToken.Environment,
+        });
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Contains(result.StdoutLines, l => l.Trim() == "made-up-token");
+    }
+
+    [Theory]
+    [InlineData("")]
+    // The workaround that builds needed before 0.2.1 must keep working.
+    [InlineData("npmAuthToken: \"${NPM_CONFIG_TOKEN}\"\n")]
+    [InlineData("npmRegistries:\n  \"REGISTRY\":\n    npmAuthToken: \"${NPM_CONFIG_TOKEN}\"\n")]
+    public async Task NpmAuthToken_Reaches_The_Registry(string yarnrc)
+    {
+        var tool = ResolveTool();
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var registry = $"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}";
+        File.AppendAllText(Path.Combine(_workdir.Value, ".yarnrc.yml"),
+            $"npmRegistryServer: \"{registry}\"\nunsafeHttpWhitelist: [\"127.0.0.1\"]\n" + yarnrc.Replace("REGISTRY", registry));
+        var request = AnswerOneWhoami(listener);
+
+        var result = Run(YarnNpm.Whoami(tool, s => s
+            .SetWorkingDirectory(_workdir.Value)
+            .SetNpmAuthToken(new Secret("npm auth", "made-up-token"))));
+
+        Assert.Equal(0, result.ExitCode);
+        var headers = await request.WaitAsync(TimeSpan.FromSeconds(180)); // hang guard
+        Assert.Contains(headers, h => h.Equals("authorization: Bearer made-up-token", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(result.Lines, l => l.Text.Contains("tamp-tester"));
+    }
+
+    /// <summary>A one-request npm registry. Returns the request line and headers it was sent.</summary>
+    private static async Task<List<string>> AnswerOneWhoami(TcpListener listener)
+    {
+        using var client = await listener.AcceptTcpClientAsync();
+        await using var stream = client.GetStream();
+        using var reader = new StreamReader(stream, Encoding.ASCII, false, 1024, leaveOpen: true);
+        var lines = new List<string>();
+        while (await reader.ReadLineAsync() is { Length: > 0 } line) lines.Add(line);
+
+        const string body = "{\"username\":\"tamp-tester\"}";
+        await stream.WriteAsync(Encoding.ASCII.GetBytes(
+            $"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n{body}"));
+        return lines;
     }
 
     public void Dispose()

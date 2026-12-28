@@ -6,7 +6,7 @@ Yarn Berry CLI wrapper for [Tamp](https://github.com/tamp-build/tamp).
 |---|---|---|
 | [`Tamp.Yarn.V4`](src/Tamp.Yarn.V4) | 4.x (Berry) | preview |
 
-Requires `Tamp.Core ≥ 1.0.3`. Auth via `Secret` (`NPM_CONFIG_TOKEN`
+Requires `Tamp.Core ≥ 1.0.3`. Auth via `Secret` (`YARN_NPM_AUTH_TOKEN`
 env var on the spawned process); OTP for 2FA is a `Secret` CLI arg.
 
 ## Why a separate repo
@@ -20,7 +20,7 @@ this tracks Berry's release cadence independently of `tamp` core.
 In your build script's `Directory.Packages.props`:
 
 ```xml
-<PackageVersion Include="Tamp.Yarn.V4" Version="0.1.0" />
+<PackageVersion Include="Tamp.Yarn.V4" Version="0.2.1" />
 ```
 
 In `build/Build.csproj`:
@@ -50,7 +50,7 @@ class Build : TampBuild
     [NuGetPackage("yarn", UseSystemPath = true)]
     readonly Tool Yarn = null!;
 
-    [Secret("npm auth token", EnvironmentVariable = "NPM_CONFIG_TOKEN")]
+    [Secret("npm auth token", EnvironmentVariable = "NPM_TOKEN")]
     readonly Secret NpmAuthToken = null!;
 
     AbsolutePath Frontend => RootDirectory / "src" / "frontend";
@@ -86,14 +86,41 @@ class Build : TampBuild
 ## Auth design
 
 `SetNpmAuthToken(Secret)` registers the token with the runner's
-redaction table AND sets it as `NPM_CONFIG_TOKEN` on the spawned
-process — Yarn reads it from env. The token never lands on the
-command line, so it stays out of the OS process table.
+redaction table AND sets it as `YARN_NPM_AUTH_TOKEN` on the spawned
+process, which Yarn maps to its `npmAuthToken` setting (see
+[Yarn's configuration docs](https://yarnpkg.com/configuration/yarnrc)).
+The token never lands on the command line, so it stays out of the OS
+process table.
+
+Two Yarn rules decide whether the token is used:
+
+- **More specific entries win.** An `npmScopes` entry that has its own
+  credentials, then an `npmRegistries` entry for the registry (even one
+  without credentials), is used instead of the variable. Refer to the
+  variable there:
+
+  ```yaml
+  npmRegistries:
+    "https://npm.example.com":
+      npmAuthToken: "${YARN_NPM_AUTH_TOKEN}"
+  ```
+
+  Yarn stops with `Environment variable not found` when a variable named
+  in `.yarnrc.yml` is not set. If you also run Yarn without a token,
+  write `"${YARN_NPM_AUTH_TOKEN:-}"`.
+- **`yarn install` sends it for scoped packages only**, unless
+  `npmAlwaysAuth: true` is set (in `.yarnrc.yml`, or as
+  `YARN_NPM_ALWAYS_AUTH`). `yarn npm publish` and `whoami` always send it.
+
+The token is also set as `NPM_CONFIG_TOKEN`, the only name before 0.2.1.
+Yarn does not read that one by itself; it is there for `.yarnrc.yml`
+files that refer to `${NPM_CONFIG_TOKEN}`.
 
 For 2FA-protected publishes, `YarnNpmPublishSettings.SetOtp(Secret)`
 takes the one-time code as a `Secret` CLI argument (Yarn's
-`--otp <code>` flag — there's no env-var path for OTP). The OTP is
-registered with redaction and revealed only at spawn time.
+`--otp <code>` flag — there's no env-var path for OTP). The code is
+written into the plan's arguments when the plan is built, and is
+registered with redaction.
 
 ## See also
 
