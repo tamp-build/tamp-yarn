@@ -7,6 +7,18 @@ versions follow [SemVer](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-28 - The npm token reaches Yarn
+
+### Fixed
+
+- **`SetNpmAuthToken` works without help from `.yarnrc.yml`** ([#19](https://github.com/tamp-build/tamp-yarn/issues/19)). The token was exported only as `NPM_CONFIG_TOKEN`, which Yarn does not read, so `yarn npm publish` and `whoami` stopped with `YN0033: No authentication configured for request`, and an install from a private registry was sent without credentials. It is now exported as `YARN_NPM_AUTH_TOKEN`, which Yarn maps to its `npmAuthToken` setting. This affected every use of the setter in a project whose `.yarnrc.yml` did not refer to `${NPM_CONFIG_TOKEN}`. Checked with Yarn 4.0.0, 4.5.3 and 4.19.0 against a local registry.
+
+  **After upgrading:** nothing to do in most projects. `NPM_CONFIG_TOKEN` is still set as well, so a `.yarnrc.yml` that refers to it keeps working. If your `.yarnrc.yml` has another top-level `npmAuthToken`, the one you pass now overrides it. An `npmRegistries` entry, or an `npmScopes` entry with credentials, still takes precedence over the variable; the README shows how to refer to it there. For packages without a scope, `yarn install` sends a token only with `npmAlwaysAuth: true`.
+
+### Changed
+
+- The README's publish example reads the token from `NPM_TOKEN`, a name of your own choice, so that it is not mistaken for the variable Yarn reads. It also no longer says that the one-time password is revealed only when the process starts: it is written into the plan's arguments when the plan is built.
+
 ## [0.2.0] - 2026-11-20 - .NET 11 in, .NET 8 and .NET 9 out
 
 ### Changed
